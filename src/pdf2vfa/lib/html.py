@@ -66,6 +66,9 @@ class HTMLVisitor(HTMLParser):
                 else:
                     row.words.append(word)
 
+            row.words.sort(key=lambda w: w.box.x1)
+            page.rows.append(row)
+
             pages.append(page)
 
         return pages

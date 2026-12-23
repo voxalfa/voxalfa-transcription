@@ -14,6 +14,7 @@ TIME_RE = re.compile(r"(?<![\d/])\d{1,2}\s*/\s*\d{1,2}(?![\d/])")
 TEMPO_RE = re.compile(r"(?<!\w)(?:rit|rall|accel)(?!\w)", re.IGNORECASE)
 KEY_RE = re.compile(r"D[oô]\s+dia", re.IGNORECASE)
 NOTE_RE = re.compile(r"[smltdrf][aie]?[',]?")
+SOLFA_TOKEN_RE = re.compile(r"^[drmfsltai',.:|!\-–—+0-9]+$")
 DATE_REGEX = re.compile(r"\d\d\d\d - \d\d\d\d")
 ID_REGEX = re.compile(r"\(\d\)")
 
@@ -112,7 +113,11 @@ class Classifier:
         )
 
     def is_solfa_row(self, text: str):
-        return "|" in text or ":" in text
+        tokens = text.split()
+        if not tokens or not (":" in text or "|" in text):
+            return False
+        solfa = sum(bool(SOLFA_TOKEN_RE.match(token)) for token in tokens)
+        return solfa / len(tokens) > 0.5
 
     def is_lyrics_row(self, text: str, prev: Optional[RowLabel]):
         return prev == RowLabel.SOLFA

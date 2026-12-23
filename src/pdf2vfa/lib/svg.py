@@ -70,8 +70,11 @@ class SVGVisitor(HTMLParser):
 
         if path.curved and w > sw and h > 40:
             path.kind = SVGPathKind.CURLY
-        elif not path.curved and w < sw and h > 10:
-            path.kind = SVGPathKind.BARLINE
+        elif not path.curved and w <= sw + 2 and h > 10:
+            if w > sw and h > 20:
+                path.kind = SVGPathKind.DOUBLE_BARLINE
+            elif w <= sw:
+                path.kind = SVGPathKind.BARLINE
         elif not path.curved and w > 20 and h < sw:
             path.kind = SVGPathKind.UNDERLINE
         else:

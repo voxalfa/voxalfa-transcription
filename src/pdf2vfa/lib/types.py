@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import logging
 
 from dataclasses import dataclass
@@ -85,6 +87,7 @@ class SVGPathKind(Enum):
     FERMATA = 5
     MARCATO = 6
     STACCATO = 7
+    DOUBLE_BARLINE = 8
 
 
 @dataclass()
@@ -124,12 +127,12 @@ class Params:
 @dataclass()
 class Header:
     title: str
-    author: Optional[str]
-    composer: Optional[str]
+    author: Optional[List[str]]
+    composer: Optional[List[str]]
     key: str
     time_signature: Optional[TimeSignature]
     meter: Optional[str]
-    tempo: Optional[str]
+    tempo: Optional[int]
 
 
 def log_level(s: str):
