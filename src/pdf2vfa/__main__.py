@@ -2,12 +2,13 @@ import os
 import glob
 import logging
 import shutil
+import time
 
 from argparse import ArgumentParser
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 from .lib.types import log_level, time_signature
-from .lib.pipeline import process_file
+from .lib.pipeline import ProcessResult, process_file
 from .lib.utils import logger
 
 DEPENDENCIES = ["pdftotext", "pdftocairo"]
@@ -53,8 +54,36 @@ def main() -> int:
     else:
         files = glob.glob(os.path.join(args.input, "*.pdf"))
 
+    start = time.perf_counter()
+    results: list[ProcessResult] = []
+    failures: list[tuple[str, Exception]] = []
+
     with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-        pool.map(process_file, files, [args for _ in files])
+        futures = {
+            pool.submit(process_file, file_path, args): file_path
+            for file_path in files
+        }
+
+        for future in as_completed(futures):
+            file_path = futures[future]
+
+            try:
+                results.append(future.result())
+            except Exception as error:
+                failures.append((file_path, error))
+                logger.error(f"{os.path.basename(file_path)}: {error}")
+
+    elapsed = time.perf_counter() - start
+    versions = sum(result.versions for result in results)
+    generated = sum(result.generated for result in results)
+    skipped = versions - generated
+
+    print(f"\nDone in {elapsed:.1f}s")
+    print(f"  PDFs:             {len(results)}/{len(files)} processed")
+    print(f"  Failed:           {len(failures)}")
+    print(f"  Versions found:   {versions}")
+    print(f"  VFA generated:    {generated}")
+    print(f"  Versions skipped: {skipped}")
 
     return 0
 

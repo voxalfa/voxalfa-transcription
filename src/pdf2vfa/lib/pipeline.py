@@ -1,6 +1,8 @@
 import os
 import subprocess
 
+from dataclasses import dataclass
+
 from .classifier import Classifier, format_labels
 from .fs import write_file
 from .header import extract_headers, format_header
@@ -11,11 +13,23 @@ from .svg import SVGVisitor, format_symbols
 from .versions import split_versions
 
 
-def extract_rows(file_path: str, args, out_dir: str):
-    html_out = subprocess.run(
-        ["pdftotext", file_path, "-bbox", "-"], stdout=subprocess.PIPE
+def run_command(command: list[str]) -> str:
+    result = subprocess.run(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
     )
-    html = html_out.stdout.decode()
+
+    if result.returncode != 0:
+        error = result.stderr.strip() or f"exit code {result.returncode}"
+        raise RuntimeError(f"`{command[0]}` failed: {error}")
+
+    return result.stdout
+
+
+def extract_rows(file_path: str, args, out_dir: str):
+    html = run_command(["pdftotext", file_path, "-bbox", "-"])
     pages = HTMLVisitor(args).resolve_pages(html)
     raw_text, text_pages = build_raw_text(args, pages)
     write_file("raw.txt", raw_text, out_dir)
@@ -23,10 +37,7 @@ def extract_rows(file_path: str, args, out_dir: str):
 
 
 def extract_symbols(file_path: str, args, out_dir: str):
-    svg_out = subprocess.run(
-        ["pdftocairo", file_path, "-svg", "-"], stdout=subprocess.PIPE
-    )
-    svg = svg_out.stdout.decode()
+    svg = run_command(["pdftocairo", file_path, "-svg", "-"])
     symbols = SVGVisitor(args).resolve_symbols(svg)
     write_file("symbols.txt", format_symbols(symbols), out_dir)
     return symbols
@@ -106,7 +117,14 @@ def generate_vfa(base_name, versions, headers, bodies, out_dir: str):
         write_file(name, content, out_dir)
 
 
-def process_file(file_path: str, args):
+@dataclass
+class ProcessResult:
+    file: str
+    versions: int
+    generated: int
+
+
+def process_file(file_path: str, args) -> ProcessResult:
     file_name = os.path.basename(file_path)
     base_name = file_name.removesuffix(".pdf")
     out_dir = os.path.join(args.out_dir, base_name)
@@ -149,3 +167,5 @@ def process_file(file_path: str, args):
 
     # stage 8: File genration
     generate_vfa(base_name, versions, headers, bodies, out_dir)
+
+    return ProcessResult(file_name, len(versions), len(bodies))
