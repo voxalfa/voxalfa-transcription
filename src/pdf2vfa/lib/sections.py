@@ -14,6 +14,7 @@ from .params import (
     SystemContext,
     bind_markers,
     collect_markers,
+    collect_touch_markers,
     format_section_params,
     local_bar_index,
 )
@@ -445,6 +446,7 @@ def build_version_body(
     markers = collect_markers(
         pages, text_pages, labeled_pages, version, next_version
     )
+    markers.extend(collect_touch_markers(symbols))
     sections, contexts, pulse_xs_list, time_changes, barlines_by_section = (
         build_sections(systems, time_signature, markers)
     )

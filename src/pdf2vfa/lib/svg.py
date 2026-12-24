@@ -60,6 +60,8 @@ class SVGVisitor(HTMLParser):
         for path in self.paths:
             self.identify_symbol(path)
 
+        self.merge_fermatas()
+
         return self.paths
 
     # TODO: find a good classification method for identifying other symbols
@@ -70,6 +72,8 @@ class SVGVisitor(HTMLParser):
 
         if path.curved and w > sw and h > 40:
             path.kind = SVGPathKind.CURLY
+        elif path.curved and w > 8 and 3 < h < 15 and w > h:
+            path.kind = SVGPathKind.FERMATA
         elif not path.curved and w <= sw + 2 and h > 10:
             if w > sw and h > 20:
                 path.kind = SVGPathKind.DOUBLE_BARLINE
@@ -79,6 +83,23 @@ class SVGVisitor(HTMLParser):
             path.kind = SVGPathKind.UNDERLINE
         else:
             path.kind = SVGPathKind.UNKNOWN
+
+    def merge_fermatas(self):
+        result = []
+
+        for path in self.paths:
+            duplicate = any(
+                path.kind == SVGPathKind.FERMATA
+                and other.kind == SVGPathKind.FERMATA
+                and abs(path.box.x1 - other.box.x1) < 5
+                and abs(path.box.y1 - other.box.y1) < 5
+                for other in result
+            )
+
+            if not duplicate:
+                result.append(path)
+
+        self.paths = result
 
 
 class PathResolver:

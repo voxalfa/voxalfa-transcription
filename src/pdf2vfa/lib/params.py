@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
-from .types import LabeledPage, RowLabel, TextPage
+from .types import LabeledPage, RowLabel, SVGPathKind, TextPage
 from .versions import Version, version_rows
 
 DYNAMICS = {"ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sfz", "sf"}
@@ -31,6 +31,7 @@ class SectionParams:
     dynamics: List[Tuple[str, int]] = field(default_factory=list)
     marks: List[Tuple[str, int]] = field(default_factory=list)
     jumps: List[Tuple[str, int]] = field(default_factory=list)
+    touches: List[Tuple[str, int]] = field(default_factory=list)
 
 
 @dataclass()
@@ -108,6 +109,20 @@ def collect_markers(
 
             if marker is not None:
                 markers.append(marker)
+
+    return markers
+
+
+def collect_touch_markers(symbols):
+    markers = []
+
+    for symbol in symbols:
+        if symbol.kind != SVGPathKind.FERMATA:
+            continue
+
+        x = (symbol.box.x1 + symbol.box.x2) / 2
+        y = (symbol.box.y1 + symbol.box.y2) / 2
+        markers.append(Marker("touch", "fermata", 0, symbol.page, x, y))
 
     return markers
 
@@ -211,6 +226,8 @@ def bind_markers(markers: List[Marker], contexts: List[SystemContext], pulse_xs_
         elif marker.kind == "jump":
             value = jump_value(marker, current_segno, segno_indices)
             section_params.jumps.append((value, note_index))
+        elif marker.kind == "touch":
+            section_params.touches.append((marker.value, note_index))
 
     for section_params in params.values():
         section_params.dynamics = sorted(
@@ -221,6 +238,9 @@ def bind_markers(markers: List[Marker], contexts: List[SystemContext], pulse_xs_
         )
         section_params.jumps = sorted(
             set(section_params.jumps), key=lambda item: item[1]
+        )
+        section_params.touches = sorted(
+            set(section_params.touches), key=lambda item: item[1]
         )
 
     return params
@@ -249,5 +269,9 @@ def format_section_params(params: SectionParams) -> str:
     if params.jumps:
         items = ", ".join(f"{name}:{index}" for name, index in params.jumps)
         parts.append(f"jump={{{items}}}")
+
+    if params.touches:
+        items = ", ".join(f"{name}:{index}" for name, index in params.touches)
+        parts.append(f"touches={{{items}}}")
 
     return " | ".join(parts)
