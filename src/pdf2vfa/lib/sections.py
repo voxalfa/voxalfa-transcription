@@ -6,6 +6,7 @@ from .barlines import (
     double_bar_index,
     normalize_systems,
     resolve_bars,
+    section_note_positions,
 )
 from .merge import MergedRow
 from .params import (
@@ -478,6 +479,7 @@ def build_sections(
     sections = []
     contexts = []
     pulse_positions = []
+    note_positions = []
     time_changes = {}
     double_barlines = {}
 
@@ -552,6 +554,7 @@ def build_sections(
             previous_top, previous_bottom = top, bottom
             sections.append(section_groups)
             pulse_positions.append(section_positions)
+            note_positions.append(section_note_positions(section_pulses))
 
         current_top, current_bottom = previous_top, previous_bottom
 
@@ -559,6 +562,7 @@ def build_sections(
         sections=sections,
         contexts=contexts,
         pulse_positions=pulse_positions,
+        note_positions=note_positions,
         time_changes=time_changes,
         double_barlines=double_barlines,
     )
@@ -675,6 +679,7 @@ def build_version(
     symbols: List[SVGPath],
     time_signature: Optional[TimeSignature],
     file_name: str,
+    key: Optional[str] = None,
 ) -> Optional[VersionBody]:
     systems = parse_version_rows(
         text_pages,
@@ -712,7 +717,11 @@ def build_version(
         return None
 
     params_by_section = bind_markers(
-        markers, data.contexts, data.pulse_positions
+        markers,
+        data.contexts,
+        data.pulse_positions,
+        initial_key=key,
+        note_positions=data.note_positions,
     )
 
     for section_index, change in data.time_changes.items():
@@ -740,6 +749,7 @@ def build_version_body(
     symbols: List[SVGPath],
     time_signature: Optional[TimeSignature],
     file_name: str,
+    key: Optional[str] = None,
 ) -> Optional[str]:
     result = build_version(
         version,
@@ -751,6 +761,7 @@ def build_version_body(
         symbols,
         time_signature,
         file_name,
+        key,
     )
 
     return result.text if result is not None else None

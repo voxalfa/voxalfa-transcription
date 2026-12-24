@@ -2,6 +2,7 @@ import logging
 import re
 
 from typing import List, Optional
+from .header import BPM_RE, TEMPO_LABELS
 from .utils import logger
 from .types import LabeledPage, Params, RowLabel, TextPage
 
@@ -11,7 +12,14 @@ DYNAMICS_RE = re.compile(
 JUMP_RE = re.compile(r"(?<!\w)D\.?\s?[CS]\.?(?!\w)", re.IGNORECASE)
 MARKER_RE = re.compile(r"(?<!\w)(?:Fine|Fin|\$|>|<)(?!\w)", re.IGNORECASE)
 TIME_RE = re.compile(r"(?<![\d/])\d{1,2}\s*/\s*\d{1,2}(?![\d/])")
-TEMPO_RE = re.compile(r"(?<!\w)(?:rit|rall|accel)(?!\w)", re.IGNORECASE)
+TEMPO_RE = re.compile(
+    r"(?<!\w)(?:rit(?:ard(?:ando)?)?|rall(?:entando)?|accel(?:erando)?)(?!\w)",
+    re.IGNORECASE,
+)
+TEMPO_LABEL_RE = re.compile(
+    rf"^\s*(?:{TEMPO_LABELS})(?:\s+(?:kely|be|kokoa))?\s*[.…]*\s*$",
+    re.IGNORECASE,
+)
 KEY_RE = re.compile(r"D[oô]\s+dia", re.IGNORECASE)
 NOTE_RE = re.compile(r"[smltdrf][aie]?[',]?")
 SOLFA_TOKEN_RE = re.compile(r"^[drmfsltai',.:|!\-–—+0-9]+$")
@@ -110,6 +118,8 @@ class Classifier:
             or JUMP_RE.search(text)
             or TIME_RE.search(text)
             or TEMPO_RE.search(text)
+            or TEMPO_LABEL_RE.match(text)
+            or BPM_RE.search(text)
             or MARKER_RE.search(text)
         )
 

@@ -156,6 +156,7 @@ class SectionData:
     sections: list
     contexts: List[SystemContext]
     pulse_positions: list
+    note_positions: list
     time_changes: dict
     double_barlines: dict
 

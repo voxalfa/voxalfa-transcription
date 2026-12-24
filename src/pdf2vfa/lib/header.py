@@ -11,7 +11,10 @@ STOP_LABELS = {RowLabel.SOLFA, RowLabel.LYRICS, RowLabel.VERSE, RowLabel.NOTE}
 
 TITLE_PREFIX_RE = re.compile(r"^\s*\d+\.\s*")
 TITLE_SUFFIX_RE = re.compile(r"\s*=\s*\d+\s*$")
-KEY_RE = re.compile(r"D[oô]\s+dia\s+(.+?)\s+(\d{1,2})\s*/\s*(\d{1,2})", re.I)
+KEY_RE = re.compile(r"D[oô]\s+dia\s+([A-G])\s*([b#])?", re.I)
+KEY_TIME_RE = re.compile(
+    r"D[oô]\s+dia\s+.*?\s(\d{1,2})\s*/\s*(\d{1,2})", re.I
+)
 KEY_TEXT_RE = re.compile(r"D[oô]\s+dia", re.I)
 BPM_RE = re.compile(r"\bP\s*=\s*(\d+)")
 
@@ -126,25 +129,35 @@ def extract_meter(columns: List[Tuple[int, str]]) -> Optional[str]:
     return None
 
 
+def parse_tempo(text: str) -> Optional[int]:
+    bpm = BPM_RE.search(text)
+
+    if bpm:
+        return int(bpm.group(1))
+
+    tempo = TEMPO_RE.search(text)
+
+    if tempo:
+        return TEMPO_BPM[tempo.group(1).lower()]
+
+    return None
+
+
 def parse_meta(text: str):
     match = KEY_RE.search(text)
 
     if not match:
         return None, None, None
 
-    key = normalize_key(match.group(1))
-    time_signature = TimeSignature(int(match.group(2)), int(match.group(3)))
+    key = normalize_key(match.group(1) + (match.group(2) or ""))
+    time_match = KEY_TIME_RE.search(text)
+    time_signature = (
+        TimeSignature(int(time_match.group(1)), int(time_match.group(2)))
+        if time_match
+        else None
+    )
 
-    bpm = BPM_RE.search(text)
-
-    if bpm:
-        return key, time_signature, int(bpm.group(1))
-    tempo = TEMPO_RE.search(text)
-
-    if tempo:
-        return key, time_signature, TEMPO_BPM[tempo.group(1).lower()]
-
-    return key, time_signature, None
+    return key, time_signature, parse_tempo(text)
 
 
 def is_meta_field(column: str) -> bool:
@@ -168,6 +181,7 @@ def clean_person(column: str) -> str:
 def add_person(part: str, target: List[str]):
     if not part:
         return
+
     cont = bool(target) and (
         part.startswith(("(", "-")) or part[0].isdigit() or target[-1].endswith(",")
     )
@@ -213,6 +227,9 @@ def extract_header(
     for row_index, (text, label) in enumerate(zip(text_page.rows, labeled_page.rows)):
         if label in STOP_LABELS:
             break
+        if label == RowLabel.MARKER:
+            tempo = tempo if tempo is not None else parse_tempo(text)
+            continue
         if label not in HEADER_LABELS:
             continue
         if skip_marker_line and row_index == 0 and label == RowLabel.IDENTIFIER:
@@ -228,8 +245,13 @@ def extract_header(
         if meter is None:
             meter = extract_meter(columns)
 
-        if label == RowLabel.META and key is None and time_signature is None:
-            key, time_signature, tempo = parse_meta(text)
+        if label == RowLabel.META and (
+            key is None or time_signature is None or tempo is None
+        ):
+            parsed_key, parsed_time, parsed_tempo = parse_meta(text)
+            key = key or parsed_key
+            time_signature = time_signature or parsed_time
+            tempo = tempo if tempo is not None else parsed_tempo
 
         if label in PERSON_LABELS or label == RowLabel.META:
             if not re.match(r"^\s*\d+\.\s+", text):

@@ -91,6 +91,7 @@ def resolve_sections(
             symbols,
             headers[index].time_signature,
             file_name,
+            headers[index].key,
         )
 
         if result is None:

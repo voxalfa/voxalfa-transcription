@@ -27,20 +27,20 @@ def lcm_value(a: int, b: int) -> int:
     return a * b // gcd(a, b)
 
 
-def pulse_timing(pulse: Pulse):
+def pulse_layout(pulse: Pulse):
     columns = []
     beats = [[]]
     tokens = pulse.tokens
 
     if not tokens or tokens[0].kind == "divider":
         beats[-1].append(1)
-        columns.append((pulse.accent_x or pulse.x, pulse.accent_x or pulse.x, False))
+        columns.append((pulse.accent_x or pulse.x, pulse.accent_x or pulse.x, "empty"))
 
     for index, token in enumerate(tokens):
         if token.kind == "divider":
             if not columns or index == len(tokens) - 1:
                 beats[-1].append(1)
-                columns.append((token.x1, token.x2, False))
+                columns.append((token.x1, token.x2, "empty"))
                 break
 
             if token.text == ".":
@@ -49,7 +49,7 @@ def pulse_timing(pulse: Pulse):
                 beats[-1].append(0)
         else:
             beats[-1].append(1)
-            columns.append((token.x1, token.x2, True))
+            columns.append((token.x1, token.x2, token.kind))
 
     denominators = [len(beats) * len(sub) for sub in beats]
     factor = 1
@@ -83,6 +83,29 @@ def pulse_timing(pulse: Pulse):
 
     total = sum(durations) / factor if durations else 1.0
     return columns, starts, total
+
+
+def pulse_timing(pulse: Pulse):
+    columns, starts, total = pulse_layout(pulse)
+    return [
+        (x1, x2, kind != "empty") for x1, x2, kind in columns
+    ], starts, total
+
+
+def section_note_positions(pulses: List[Pulse]):
+    positions = []
+    offset = 0.0
+
+    for pulse in pulses:
+        columns, starts, total = pulse_layout(pulse)
+
+        for (x1, _, kind), start in zip(columns, starts):
+            if kind == "note":
+                positions.append((x1, offset + start))
+
+        offset += total
+
+    return positions
 
 
 def double_bar_index(pulses: List[Pulse], x: float) -> float:
@@ -345,4 +368,5 @@ def resolve_bars(rows: List[SolfaRow], top: int):
     mid_doubles = [
         x for x in internal if not near_any(x, bars)
     ]
+
     return bars, boundary_doubles, mid_doubles
