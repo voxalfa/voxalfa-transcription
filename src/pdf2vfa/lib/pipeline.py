@@ -8,7 +8,7 @@ from .fs import write_file
 from .header import extract_headers, format_header
 from .html import HTMLVisitor, build_raw_text
 from .merge import format_merged, merge_symbols
-from .sections import build_version_body
+from .sections import build_version
 from .svg import SVGVisitor, format_symbols
 from .versions import split_versions
 
@@ -50,12 +50,14 @@ def classify_rows(file_name: str, text_pages, args, out_dir: str):
     return labeled_pages
 
 
-def resolve_headers(text_pages, labeled_pages, versions, args, out_dir: str):
-    headers = extract_headers(text_pages, labeled_pages, versions, args)
+def resolve_headers(text_pages, labeled_pages, versions, args):
+    return extract_headers(text_pages, labeled_pages, versions, args)
+
+
+def write_headers(versions, headers, out_dir: str):
     for version, header in zip(versions, headers):
         name = f"header.{version.number}.txt" if len(versions) > 1 else "header.txt"
         write_file(name, format_header(header), out_dir)
-    return headers
 
 
 def merge_row_symbols(pages, labeled_pages, symbols, out_dir: str):
@@ -79,7 +81,7 @@ def resolve_sections(
 
     for index, version in enumerate(versions):
         next_version = versions[index + 1] if index + 1 < len(versions) else None
-        body = build_version_body(
+        result = build_version(
             version,
             next_version,
             pages,
@@ -91,12 +93,13 @@ def resolve_sections(
             file_name,
         )
 
-        if body is None:
+        if result is None:
             continue
 
+        headers[index].voices = result.voices
         name = f"body.{version.number}.txt" if len(versions) > 1 else "body.txt"
-        write_file(name, body, out_dir)
-        bodies[version.number] = body
+        write_file(name, result.text, out_dir)
+        bodies[version.number] = result.text
 
     return bodies
 
@@ -145,9 +148,7 @@ def process_file(file_path: str, args) -> ProcessResult:
     versions = split_versions(text_pages, labeled_pages)
 
     # stage 5: Header extraction
-    headers = resolve_headers(
-        text_pages, labeled_pages, versions, args, out_dir
-    )
+    headers = resolve_headers(text_pages, labeled_pages, versions, args)
 
     # stage 6: Symbol merging
     merged_rows = merge_row_symbols(pages, labeled_pages, symbols, out_dir)
@@ -165,7 +166,8 @@ def process_file(file_path: str, args) -> ProcessResult:
         out_dir,
     )
 
-    # stage 8: File genration
+    # stage 8: File generation
+    write_headers(versions, headers, out_dir)
     generate_vfa(base_name, versions, headers, bodies, out_dir)
 
     return ProcessResult(file_name, len(versions), len(bodies))

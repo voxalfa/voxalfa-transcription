@@ -17,6 +17,7 @@ NOTE_RE = re.compile(r"[smltdrf][aie]?[',]?")
 SOLFA_TOKEN_RE = re.compile(r"^[drmfsltai',.:|!\-–—+0-9]+$")
 DATE_REGEX = re.compile(r"\d\d\d\d - \d\d\d\d")
 ID_REGEX = re.compile(r"\(\d\)")
+REFRAIN_RE = re.compile(r":\s*,\s*:")
 
 
 class Classifier:
@@ -113,11 +114,30 @@ class Classifier:
         )
 
     def is_solfa_row(self, text: str):
+        if REFRAIN_RE.search(text):
+            return False
+
         tokens = text.split()
+
         if not tokens or not (":" in text or "|" in text):
             return False
-        solfa = sum(bool(SOLFA_TOKEN_RE.match(token)) for token in tokens)
-        return solfa / len(tokens) > 0.5
+
+        solfa = [token for token in tokens if SOLFA_TOKEN_RE.match(token)]
+
+        if len(solfa) / len(tokens) > 0.5:
+            return True
+
+        prefix = []
+
+        for token in tokens:
+            if not SOLFA_TOKEN_RE.match(token):
+                break
+            prefix.append(token)
+
+        has_note = any(char in "drmfslt" for item in prefix for char in item)
+        has_accent = any(char in ":|" for item in prefix for char in item)
+
+        return len(prefix) >= 3 and has_note and has_accent
 
     def is_lyrics_row(self, text: str, prev: Optional[RowLabel]):
         return prev == RowLabel.SOLFA

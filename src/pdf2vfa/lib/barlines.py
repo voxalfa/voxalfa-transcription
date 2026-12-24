@@ -3,7 +3,7 @@ import bisect
 from math import gcd
 from typing import List
 
-from .solfa import Pulse, SolfaRow
+from .solfa import Pulse, SolfaRow, pulse_accent
 
 BAR_TOLERANCE = 5.0
 
@@ -123,7 +123,27 @@ def double_bar_index(pulses: List[Pulse], x: float) -> float:
     return offset
 
 
-def split_pulses_at(rows: List[SolfaRow], x: float):
+def inserted_pulse_accent(pulses: List[Pulse], index: int, top: int) -> str:
+    for anchor in range(index, -1, -1):
+        if pulses[anchor].accent == "|":
+            return pulse_accent(top, index + 1 - anchor)
+
+    for following in range(index + 1, len(pulses)):
+        if pulses[following].accent == "|":
+            return pulse_accent(top, index - following)
+
+    return pulse_accent(top, index + 1)
+
+
+def split_pulses_at(rows: List[SolfaRow], x: float, top: int):
+    # End-of-line double barlines must not add a trailing empty pulse.
+    has_later_tokens = any(
+        token.x1 >= x - 1.0
+        for row in rows
+        for pulse in row.pulses
+        for token in pulse.tokens
+    )
+
     for row in rows:
         updated = []
 
@@ -146,13 +166,16 @@ def split_pulses_at(rows: List[SolfaRow], x: float):
                 pulse.x = pulse.accent_x
 
             updated.append(pulse)
-            pulse_x = after[0].x1 if after else x
-            updated.append(Pulse(":", pulse_x, after, x))
+
+            if has_later_tokens:
+                accent = inserted_pulse_accent(row.pulses, index, top)
+                pulse_x = after[0].x1 if after else x
+                updated.append(Pulse(accent, pulse_x, after, x))
 
         row.pulses = updated
 
 
-def promote_boundary_doubles(system_rows: List[List[SolfaRow]]):
+def promote_boundary_doubles(system_rows: List[List[SolfaRow]], top: int):
     grid = sorted(
         {
             bar
@@ -172,7 +195,7 @@ def promote_boundary_doubles(system_rows: List[List[SolfaRow]]):
             after_last = bool(row_bars) and double_x > row_bars[-1] + BAR_TOLERANCE
 
             if aligns_grid and not near_single and not after_last:
-                split_pulses_at(rows, double_x)
+                split_pulses_at(rows, double_x, top)
 
                 for row in rows:
                     row.bars.append(double_x)
@@ -252,11 +275,11 @@ def merge_leading_pulses(system_rows: List[List[SolfaRow]]):
                 prev_row.pulses.append(pulse)
 
 
-def normalize_systems(systems):
+def normalize_systems(systems, top: int):
     system_rows = [
         [row for group in groups for row in group] for groups in systems
     ]
-    promote_boundary_doubles(system_rows)
+    promote_boundary_doubles(system_rows, top)
     dedupe_trailing_pulses(system_rows)
     merge_leading_pulses(system_rows)
 
@@ -295,7 +318,7 @@ def resolve_bars(rows: List[SolfaRow], top: int):
         if count % top == 0:
             continue
 
-        split_pulses_at(rows, double_x)
+        split_pulses_at(rows, double_x, top)
         count_after = count_pulses(rows, left, right)
         count_before_x = count_pulses(rows, left, double_x)
 

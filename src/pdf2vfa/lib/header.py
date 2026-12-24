@@ -57,6 +57,7 @@ IGNORED_RE = re.compile(r"^(?:D\.?\s?[CS]\.?|Farany|ppp?|ff{1,2}|mp|mf|p|f)$", r
 
 
 RIGHT_COLUMN_INDENT = 35
+DEFAULT_TEMPO = 100
 
 
 def split_columns(text: str) -> List[Tuple[int, str]]:
@@ -295,15 +296,14 @@ def format_header(header: Header) -> str:
 
     lines.append('[#] language="mg"')
 
+    tempo = header.tempo if header.tempo is not None else DEFAULT_TEMPO
+
     params = [
         f"key={{{header.key}}}",
         f"time={{{header.time_signature.top},{header.time_signature.bottom}}}",
+        f"tempo={{{tempo}}}",
+        f"voices={{{','.join(header.voices)}}}",
     ]
-
-    if header.tempo is not None:
-        params.append(f"tempo={{{header.tempo}}}")
-
-    params.append("voices={S,A,T,B}")
 
     lines.append("")
     lines.append("[$] " + " | ".join(params))

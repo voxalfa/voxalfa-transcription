@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import List, Optional
 
@@ -133,6 +133,31 @@ class Header:
     time_signature: Optional[TimeSignature]
     meter: Optional[str]
     tempo: Optional[int]
+    voices: List[str] = field(default_factory=lambda: ["S", "A", "T", "B"])
+
+
+@dataclass()
+class SystemContext:
+    page: int
+    baselines: List[float]
+    bars: List[float]
+    start_section: int
+    measure_count: int
+
+
+@dataclass()
+class VersionBody:
+    text: str
+    voices: List[str]
+
+
+@dataclass()
+class SectionData:
+    sections: list
+    contexts: List[SystemContext]
+    pulse_positions: list
+    time_changes: dict
+    double_barlines: dict
 
 
 def log_level(s: str):

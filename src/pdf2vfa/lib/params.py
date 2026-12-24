@@ -4,7 +4,13 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
-from .types import LabeledPage, RowLabel, SVGPathKind, TextPage
+from .types import (
+    LabeledPage,
+    RowLabel,
+    SVGPathKind,
+    SystemContext,
+    TextPage,
+)
 from .versions import Version, version_rows
 
 DYNAMICS = {"ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sfz", "sf"}
@@ -27,20 +33,12 @@ class Marker:
 @dataclass()
 class SectionParams:
     time: Optional[Tuple[int, int]] = None
-    barlines: List[float] = field(default_factory=list)
+    voices: Optional[List[int]] = None
+    double_barlines: List[float] = field(default_factory=list)
     dynamics: List[Tuple[str, int]] = field(default_factory=list)
     marks: List[Tuple[str, int]] = field(default_factory=list)
     jumps: List[Tuple[str, int]] = field(default_factory=list)
     touches: List[Tuple[str, int]] = field(default_factory=list)
-
-
-@dataclass()
-class SystemContext:
-    page: int
-    baselines: List[float]
-    bars: List[float]
-    start_section: int
-    measure_count: int
 
 
 def format_index(value: float) -> str:
@@ -154,15 +152,15 @@ def local_bar_index(bars: List[float], x: float, measure_count: int) -> int:
 def locate_marker(
     marker: Marker,
     contexts: List[SystemContext],
-    pulse_xs_list,
+    pulse_positions,
 ):
     if marker.last_section:
-        if not pulse_xs_list:
+        if not pulse_positions:
             return None
 
-        section_index = len(pulse_xs_list) - 1
-        xs = pulse_xs_list[section_index]
-        return section_index, len(xs) - 1 if xs else 0
+        section_index = len(pulse_positions) - 1
+        positions = pulse_positions[section_index]
+        return section_index, len(positions) - 1 if positions else 0
 
     context = closest_context(marker, contexts)
 
@@ -173,10 +171,17 @@ def locate_marker(
         context.bars, marker.x, context.measure_count
     )
     section_index = context.start_section + local_index
-    xs = pulse_xs_list[section_index] if section_index < len(pulse_xs_list) else []
+    positions = (
+        pulse_positions[section_index]
+        if section_index < len(pulse_positions)
+        else []
+    )
 
-    if xs:
-        note_index = min(range(len(xs)), key=lambda i: abs(xs[i] - marker.x))
+    if positions:
+        note_index = min(
+            range(len(positions)),
+            key=lambda index: abs(positions[index] - marker.x),
+        )
     else:
         note_index = 0
 
@@ -198,7 +203,11 @@ def jump_value(marker: Marker, current_segno: int, segno_indices: List[int]) -> 
     return f"DS{target}" if target else "DS"
 
 
-def bind_markers(markers: List[Marker], contexts: List[SystemContext], pulse_xs_list):
+def bind_markers(
+    markers: List[Marker],
+    contexts: List[SystemContext],
+    pulse_positions,
+):
     params = {}
     current_segno = 0
     segno_indices = sorted({marker.index for marker in markers if marker.kind == "mark"})
@@ -210,7 +219,7 @@ def bind_markers(markers: List[Marker], contexts: List[SystemContext], pulse_xs_
         if marker.kind == "mark":
             current_segno = marker.index
 
-        location = locate_marker(marker, contexts, pulse_xs_list)
+        location = locate_marker(marker, contexts, pulse_positions)
 
         if location is None:
             continue
@@ -252,9 +261,14 @@ def format_section_params(params: SectionParams) -> str:
     if params.time:
         parts.append(f"time={{{params.time[0]},{params.time[1]}}}")
 
-    if params.barlines:
+    if params.voices:
+        items = ",".join(str(index) for index in params.voices)
+        parts.append(f"voices={{{items}}}")
+
+    if params.double_barlines:
         items = ", ".join(
-            f"double:{format_index(index)}" for index in sorted(params.barlines)
+            f"double:{format_index(index)}"
+            for index in sorted(params.double_barlines)
         )
         parts.append(f"barline={{{items}}}")
 

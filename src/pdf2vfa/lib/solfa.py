@@ -95,6 +95,23 @@ def read_note(chars, index: int):
     return token, index
 
 
+def pulse_accent(top: int, position: int) -> str:
+    if top <= 0:
+        return ":"
+
+    position %= top
+
+    if position == 0:
+        return "|"
+
+    group_size = 3 if top % 3 == 0 else 2
+
+    if position % group_size == 0:
+        return "!"
+
+    return ":"
+
+
 def parse_row(merged: MergedRow, underlines: List[SVGPath]) -> SolfaRow:
     chars = flatten_chunks(merged.chunks)
     boundaries = list(merged.bars) + list(merged.double_bars)
@@ -122,10 +139,10 @@ def parse_row(merged: MergedRow, underlines: List[SVGPath]) -> SolfaRow:
             index += 1
             continue
 
-        if current is None:
-            current = Pulse("", x1, [], x1)
-
         if char in NOTE_BASES:
+            if current is None:
+                current = Pulse("", x1, [], x1)
+
             token, index = read_note(chars, index)
 
             if not current.tokens:
@@ -135,11 +152,17 @@ def parse_row(merged: MergedRow, underlines: List[SVGPath]) -> SolfaRow:
             continue
 
         if char in DIVIDERS:
+            if current is None:
+                current = Pulse("", x1, [], x1)
+
             current.tokens.append(SolfaToken("divider", char, x1, x2))
             index += 1
             continue
 
         if char in PROLONGATIONS:
+            if current is None:
+                current = Pulse("", x1, [], x1)
+
             current.tokens.append(SolfaToken("prolong", "-", x1, x2))
             index += 1
             continue
