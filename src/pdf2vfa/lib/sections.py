@@ -6,14 +6,18 @@ from .barlines import (
     double_bar_index,
     normalize_systems,
     resolve_bars,
-    section_note_positions,
+    section_column_indices,
+    section_pulse_positions,
 )
 from .merge import MergedRow
 from .params import (
     Marker,
     SectionParams,
     bind_markers,
+    bind_repeat_bar_markers,
+    collect_hairpin_markers,
     collect_markers,
+    collect_repeat_bar_markers,
     collect_touch_markers,
     format_section_params,
     local_bar_index,
@@ -441,6 +445,7 @@ def format_measure(
     section_groups = []
     section_pulses = None
     pulse_positions = None
+    shared_positions = None
 
     for group in parsed_groups:
         lines = []
@@ -456,6 +461,13 @@ def format_measure(
             if measure_index == 0 and pickup_count:
                 pulses = pickup + pulses
 
+            indices = section_column_indices(pulses)
+            shared_positions = (
+                indices
+                if shared_positions is None
+                else shared_positions & indices
+            )
+
             if section_pulses is None:
                 section_pulses = pulses
                 pulse_positions = [pulse.x for pulse in pulses if pulse.x > 0]
@@ -464,7 +476,12 @@ def format_measure(
 
         section_groups.append(lines)
 
-    return section_groups, section_pulses or [], pulse_positions or []
+    return (
+        section_groups,
+        section_pulses or [],
+        pulse_positions or [],
+        shared_positions or set(),
+    )
 
 
 def build_sections(
@@ -480,6 +497,9 @@ def build_sections(
     contexts = []
     pulse_positions = []
     note_positions = []
+    column_positions = []
+    shared_positions = []
+    section_lengths = []
     time_changes = {}
     double_barlines = {}
 
@@ -537,9 +557,12 @@ def build_sections(
 
         for measure_index in range(measure_count):
             top, bottom = measure_times[measure_index]
-            section_groups, section_pulses, section_positions = format_measure(
-                parsed_groups, measure_index, top, pickup_count
-            )
+            (
+                section_groups,
+                section_pulses,
+                section_positions,
+                shared,
+            ) = format_measure(parsed_groups, measure_index, top, pickup_count)
             section_index = len(sections)
 
             if (top, bottom) != (previous_top, previous_bottom):
@@ -551,10 +574,14 @@ def build_sections(
                     barline_index
                 )
 
+            notes, columns, length = section_pulse_positions(section_pulses)
             previous_top, previous_bottom = top, bottom
             sections.append(section_groups)
             pulse_positions.append(section_positions)
-            note_positions.append(section_note_positions(section_pulses))
+            note_positions.append(notes)
+            column_positions.append(columns)
+            shared_positions.append(shared)
+            section_lengths.append(length)
 
         current_top, current_bottom = previous_top, previous_bottom
 
@@ -563,6 +590,9 @@ def build_sections(
         contexts=contexts,
         pulse_positions=pulse_positions,
         note_positions=note_positions,
+        column_positions=column_positions,
+        shared_positions=shared_positions,
+        section_lengths=section_lengths,
         time_changes=time_changes,
         double_barlines=double_barlines,
     )
@@ -701,6 +731,8 @@ def build_version(
         pages, text_pages, labeled_pages, version, next_version
     )
     markers.extend(collect_touch_markers(symbols))
+    markers.extend(collect_hairpin_markers(symbols))
+    repeat_bar_markers = collect_repeat_bar_markers(symbols)
 
     data = build_sections(systems, time_signature, markers)
 
@@ -722,6 +754,15 @@ def build_version(
         data.pulse_positions,
         initial_key=key,
         note_positions=data.note_positions,
+        column_positions=data.column_positions,
+        section_lengths=data.section_lengths,
+    )
+    bind_repeat_bar_markers(
+        repeat_bar_markers,
+        data.contexts,
+        data.column_positions,
+        data.shared_positions,
+        params_by_section,
     )
 
     for section_index, change in data.time_changes.items():

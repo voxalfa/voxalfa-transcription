@@ -1,11 +1,87 @@
+import base64
+import io
 import math
+import re
 
 from html.parser import HTMLParser
 from typing import List
+
+from PIL import Image
+
 from .utils import format_float
 from .types import Params, Point, SVGPath, Box, SVGPathKind
 
 CURVE_STEPS = 10
+
+
+def parse_matrix(transform: str):
+    match = re.match(r"matrix\(([^)]+)\)", transform)
+
+    if not match:
+        return None
+
+    try:
+        values = [float(value) for value in match.group(1).split(",")]
+    except ValueError:
+        return None
+
+    return values if len(values) == 6 else None
+
+
+def analyze_image(href: str):
+    if not href or ";base64," not in href:
+        return None
+
+    try:
+        data = base64.b64decode(href.split(",", 1)[1])
+        image = Image.open(io.BytesIO(data)).convert("L")
+    except Exception:
+        return None
+
+    width, height = image.size
+    pixels = image.load()
+    spans = []
+    left_edge = right_edge = None
+    top_edge, bottom_edge = height, -1
+
+    for x in range(width):
+        ys = [y for y in range(height) if pixels[x, y] < 230]
+
+        if not ys:
+            spans.append(0)
+            continue
+
+        spans.append(ys[-1] - ys[0] + 1)
+
+        if left_edge is None:
+            left_edge = x
+
+        right_edge = x
+        top_edge = min(top_edge, ys[0])
+        bottom_edge = max(bottom_edge, ys[-1])
+
+    if left_edge is None:
+        return None
+
+    box = Box(left_edge, top_edge, right_edge, bottom_edge)
+    span_quarter = max(1, width // 4)
+    left = sum(spans[:span_quarter]) / span_quarter
+    right = sum(spans[-span_quarter:]) / span_quarter
+    high = max(left, right)
+    low = min(left, right)
+
+    is_hairpin = (
+        width >= 24
+        and width >= height * 2
+        and high >= 4
+        and high / max(low, 1) >= 2.5
+    )
+
+    if not is_hairpin:
+        return SVGPathKind.REPEAT_BAR, None, box
+
+    direction = "cresc" if right > left else "decresc"
+    return SVGPathKind.HAIRPIN, direction, box
 
 
 class SVGVisitor(HTMLParser):
@@ -22,6 +98,8 @@ class SVGVisitor(HTMLParser):
         super().__init__()
         self.stack = []
         self.paths = []
+        self.image_defs = {}
+        self.image_uses = []
         self.max_w = 0
         self.max_h = 0
         self.min_w = math.inf
@@ -30,11 +108,12 @@ class SVGVisitor(HTMLParser):
         self.params = params
 
     def handle_starttag(self, tag, attrs):
-        if tag == "path" and self.stack[-1] != "g":
-            attr_map = dict(attrs)
-            d = attr_map["d"]
+        attr_map = dict(attrs)
 
-            if d != None:
+        if tag == "path" and self.stack[-1] != "g":
+            d = attr_map.get("d")
+
+            if d is not None:
                 resolver = PathResolver(d)
                 path = resolver.resolve_path(self.current_page)
 
@@ -44,6 +123,22 @@ class SVGVisitor(HTMLParser):
                 self.min_h = min(self.min_h, path.box.height())
 
                 self.paths.append(path)
+        elif tag == "image":
+            image_id = attr_map.get("id")
+            href = attr_map.get("xlink:href") or attr_map.get("href")
+            info = analyze_image(href)
+
+            if image_id and info is not None:
+                self.image_defs[image_id] = info
+        elif tag == "use":
+            href = attr_map.get("xlink:href") or attr_map.get("href") or ""
+            matrix = parse_matrix(attr_map.get("transform") or "")
+
+            if href.startswith("#") and matrix is not None:
+                a, _, _, d, e, f = matrix
+                self.image_uses.append(
+                    (self.current_page, href[1:], (a, d, e, f))
+                )
 
         self.stack.append(tag)
 
@@ -55,6 +150,7 @@ class SVGVisitor(HTMLParser):
 
     def resolve_symbols(self, svg: str):
         self.feed(svg)
+        self.resolve_images()
         self.paths.sort(key=lambda p: (p.page, p.box.y1, p.box.x1))
 
         for path in self.paths:
@@ -64,8 +160,38 @@ class SVGVisitor(HTMLParser):
 
         return self.paths
 
+    def resolve_images(self):
+        for page, image_id, matrix in self.image_uses:
+            info = self.image_defs.get(image_id)
+
+            if info is None:
+                continue
+
+            kind, direction, bounds = info
+            a, d, e, f = matrix
+            box = Box(
+                e + a * bounds.x1,
+                f + d * bounds.y1,
+                e + a * bounds.x2,
+                f + d * bounds.y2,
+            )
+
+            self.paths.append(
+                SVGPath(
+                    page=page,
+                    kind=kind,
+                    box=box,
+                    points=[],
+                    curved=False,
+                    direction=direction,
+                )
+            )
+
     # TODO: find a good classification method for identifying other symbols
     def identify_symbol(self, path: SVGPath):
+        if path.kind in (SVGPathKind.HAIRPIN, SVGPathKind.REPEAT_BAR):
+            return
+
         w = path.box.width()
         h = path.box.height()
         sw = self.params.stroke_width

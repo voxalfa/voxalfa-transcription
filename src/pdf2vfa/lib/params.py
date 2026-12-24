@@ -42,6 +42,7 @@ class Marker:
     page: int
     x: float
     y: float
+    end_x: Optional[float] = None
 
 
 @dataclass()
@@ -51,9 +52,9 @@ class SectionParams:
     keys: List[Tuple[str, int]] = field(default_factory=list)
     tempos: List[Tuple[str, float, Optional[float]]] = field(default_factory=list)
     double_barlines: List[float] = field(default_factory=list)
-    dynamics: List[Tuple[str, int]] = field(default_factory=list)
-    marks: List[Tuple[str, int]] = field(default_factory=list)
-    jumps: List[Tuple[str, int]] = field(default_factory=list)
+    dynamics: List[Tuple[str, float, Optional[float]]] = field(default_factory=list)
+    marks: List[Tuple[str, float]] = field(default_factory=list)
+    jumps: List[Tuple[str, Optional[float]]] = field(default_factory=list)
     touches: List[Tuple[str, int]] = field(default_factory=list)
 
 
@@ -65,7 +66,24 @@ def format_index(value: float) -> str:
 
 
 def sort_unique(items):
-    return sorted(set(items), key=lambda item: item[1])
+    return sorted(
+        set(items),
+        key=lambda item: (item[1] is None, item[1] or 0),
+    )
+
+
+def context_positions(context: SystemContext, positions):
+    result = []
+    end_section = context.start_section + context.measure_count
+
+    for section_index in range(context.start_section, end_section):
+        if section_index >= len(positions):
+            continue
+
+        for x, note_index in positions[section_index]:
+            result.append((x, section_index, note_index))
+
+    return result
 
 
 def section_notes(note_positions, section_index: int):
@@ -230,6 +248,46 @@ def collect_touch_markers(symbols):
     return markers
 
 
+def collect_hairpin_markers(symbols):
+    markers = []
+
+    for symbol in symbols:
+        if symbol.kind != SVGPathKind.HAIRPIN or symbol.direction is None:
+            continue
+
+        box = symbol.box
+        y = (box.y1 + box.y2) / 2
+
+        markers.append(
+            Marker(
+                "hairpin",
+                symbol.direction,
+                0,
+                symbol.page,
+                box.x1,
+                y,
+                box.x2,
+            )
+        )
+
+    return markers
+
+
+def collect_repeat_bar_markers(symbols):
+    markers = []
+
+    for symbol in symbols:
+        if symbol.kind != SVGPathKind.REPEAT_BAR:
+            continue
+
+        box = symbol.box
+        x = (box.x1 + box.x2) / 2
+        y = (box.y1 + box.y2) / 2
+        markers.append(Marker("repeat_bar", "", 0, symbol.page, x, y))
+
+    return sorted(markers, key=lambda marker: (marker.page, marker.y, marker.x))
+
+
 def closest_context(marker: Marker, contexts: List[SystemContext]):
     candidates = [
         context for context in contexts if context.page == marker.page
@@ -243,6 +301,22 @@ def closest_context(marker: Marker, contexts: List[SystemContext]):
         key=lambda context: min(
             abs(marker.y - baseline) for baseline in context.baselines
         ),
+    )
+
+
+def closest_top_context(marker: Marker, contexts: List[SystemContext]):
+    candidates = [
+        context
+        for context in contexts
+        if context.page == marker.page and context.baselines
+    ]
+
+    if not candidates:
+        return None
+
+    return min(
+        candidates,
+        key=lambda context: abs(marker.y - context.baselines[0]),
     )
 
 
@@ -299,6 +373,138 @@ def locate_marker(
     return section_index, note_index
 
 
+def locate_hairpin(
+    marker: Marker,
+    contexts: List[SystemContext],
+    column_positions,
+    section_lengths,
+):
+    context = closest_top_context(marker, contexts)
+
+    if context is None:
+        return None
+
+    columns = context_positions(context, column_positions)
+
+    if not columns:
+        return None
+
+    start_index = min(
+        range(len(columns)),
+        key=lambda index: abs(columns[index][0] - marker.x),
+    )
+    start = columns[start_index]
+    end_x = marker.end_x if marker.end_x is not None else marker.x
+    end = min(columns[start_index:], key=lambda item: abs(item[0] - end_x))
+    offset = sum(section_lengths[start[1] : end[1]])
+
+    return start[1], start[2], offset + end[2]
+
+
+def preceding_position(positions, section_index: int):
+    for index in range(section_index - 1, -1, -1):
+        if positions[index]:
+            return index, positions[index][-1][1]
+
+    return None
+
+
+def locate_repeat_bar_targets(marker: Marker, contexts, positions):
+    context = closest_top_context(marker, contexts)
+
+    if context is None:
+        return None
+
+    local = context_positions(context, positions)
+
+    if not local:
+        return None
+
+    closest = min(
+        local,
+        key=lambda item: (abs(item[0] - marker.x), item[0]),
+    )
+    left_local = [item for item in local if item[0] <= marker.x]
+
+    if left_local:
+        left = max(left_local, key=lambda item: item[0])[1:]
+    else:
+        left = preceding_position(positions, context.start_section)
+        left = left or closest[1:]
+
+    return closest[1:], left
+
+
+def snap_position(target, shared_positions):
+    if target is None or shared_positions is None:
+        return target
+
+    section_index, note_index = target
+
+    if section_index >= len(shared_positions):
+        return target
+
+    allowed = shared_positions[section_index]
+
+    if not allowed or round(note_index, 4) in allowed:
+        return target
+
+    nearest = min(allowed, key=lambda value: abs(value - note_index))
+    return section_index, nearest
+
+
+def bind_repeat_bar_markers(
+    markers,
+    contexts,
+    positions,
+    shared_positions,
+    params,
+):
+    targets = []
+
+    for marker in markers:
+        target = locate_repeat_bar_targets(marker, contexts, positions)
+
+        if target is not None:
+            targets.append(target)
+
+    if not targets:
+        return
+
+    single_segno = len(targets) <= 2
+
+    def add_mark(target, name: str):
+        target = snap_position(target, shared_positions)
+        section_index, note_index = target
+        section_params = params.setdefault(section_index, SectionParams())
+        section_params.marks.append((name, note_index))
+
+    def add_jump(target, name: str):
+        target = snap_position(target, shared_positions)
+        section_index, note_index = target
+        section_params = params.setdefault(section_index, SectionParams())
+        section_params.jumps.append((name, note_index))
+
+    for index, (closest, left) in enumerate(targets, start=1):
+        pair = (index + 1) // 2
+        suffix = "" if single_segno else str(pair)
+
+        if index % 2 == 1:
+            add_mark(closest, f"S{suffix}")
+
+            if index == len(targets):
+                last_section = len(positions) - 1
+                params.setdefault(last_section, SectionParams()).jumps.append(
+                    (f"DS{suffix}", None)
+                )
+        else:
+            add_jump(left, f"DS{suffix}")
+
+    for section_params in params.values():
+        section_params.marks = sort_unique(section_params.marks)
+        section_params.jumps = sort_unique(section_params.jumps)
+
+
 def jump_value(marker: Marker, current_segno: int, segno_indices: List[int]) -> str:
     if marker.value != "DS":
         return marker.value
@@ -320,6 +526,8 @@ def bind_markers(
     pulse_positions,
     initial_key: Optional[str] = None,
     note_positions=None,
+    column_positions=None,
+    section_lengths=None,
 ):
     params = {}
     current_segno = 0
@@ -338,6 +546,24 @@ def bind_markers(
                 continue
 
             current_key = marker.value
+
+        if marker.kind == "hairpin":
+            location = locate_hairpin(
+                marker,
+                contexts,
+                column_positions or [],
+                section_lengths or [],
+            )
+
+            if location is None:
+                continue
+
+            section_index, start_index, end_index = location
+            section_params = params.setdefault(section_index, SectionParams())
+            section_params.dynamics.append(
+                (marker.value, start_index, end_index)
+            )
+            continue
 
         location = locate_marker(
             marker, contexts, pulse_positions, note_positions
@@ -360,7 +586,7 @@ def bind_markers(
             )
             section_params.tempos.append((marker.value, note_index, end_index))
         elif marker.kind == "dynamic":
-            section_params.dynamics.append((marker.value, note_index))
+            section_params.dynamics.append((marker.value, note_index, None))
         elif marker.kind == "mark":
             name = f"S{marker.index}" if marker.index else "S"
             section_params.marks.append((name, note_index))
@@ -381,6 +607,13 @@ def bind_markers(
     return params
 
 
+def format_timed(name: str, start: float, end=None) -> str:
+    if end is None:
+        return f"{name}:{format_index(start)}"
+
+    return f"{name}:{format_index(start)}..{format_index(end)}"
+
+
 def format_section_params(params: SectionParams) -> str:
     parts = []
 
@@ -399,16 +632,10 @@ def format_section_params(params: SectionParams) -> str:
         parts.append(f"key={{{items}}}")
 
     if params.tempos:
-        items = []
-
-        for name, start, end in params.tempos:
-            if end is None:
-                item = name if start == 0 else f"{name}:{format_index(start)}"
-            else:
-                item = f"{name}:{format_index(start)}..{format_index(end)}"
-
-            items.append(item)
-
+        items = [
+            name if end is None and start == 0 else format_timed(name, start, end)
+            for name, start, end in params.tempos
+        ]
         parts.append(f"tempo={{{', '.join(items)}}}")
 
     if params.double_barlines:
@@ -419,15 +646,23 @@ def format_section_params(params: SectionParams) -> str:
         parts.append(f"barline={{{items}}}")
 
     if params.dynamics:
-        items = ", ".join(f"{name}:{index}" for name, index in params.dynamics)
+        items = ", ".join(
+            format_timed(name, start, end)
+            for name, start, end in params.dynamics
+        )
         parts.append(f"dynamics={{{items}}}")
 
     if params.marks:
-        items = ", ".join(f"{name}:{index}" for name, index in params.marks)
+        items = ", ".join(
+            f"{name}:{format_index(index)}" for name, index in params.marks
+        )
         parts.append(f"mark={{{items}}}")
 
     if params.jumps:
-        items = ", ".join(f"{name}:{index}" for name, index in params.jumps)
+        items = ", ".join(
+            name if index is None else f"{name}:{format_index(index)}"
+            for name, index in params.jumps
+        )
         parts.append(f"jump={{{items}}}")
 
     if params.touches:

@@ -92,20 +92,42 @@ def pulse_timing(pulse: Pulse):
     ], starts, total
 
 
-def section_note_positions(pulses: List[Pulse]):
-    positions = []
+def section_pulse_positions(pulses: List[Pulse]):
+    notes = []
+    columns = []
     offset = 0.0
 
     for pulse in pulses:
-        columns, starts, total = pulse_layout(pulse)
+        entries, starts, total = pulse_layout(pulse)
 
-        for (x1, _, kind), start in zip(columns, starts):
+        for (x1, _, kind), start in zip(entries, starts):
+            if kind == "empty":
+                continue
+
+            position = (x1, offset + start)
+            columns.append(position)
+
             if kind == "note":
-                positions.append((x1, offset + start))
+                notes.append(position)
 
         offset += total
 
-    return positions
+    return notes, columns, offset
+
+
+def section_column_indices(pulses: List[Pulse]):
+    indices = set()
+    offset = 0.0
+
+    for pulse in pulses:
+        entries, starts, total = pulse_layout(pulse)
+
+        for start in starts[: len(entries)]:
+            indices.add(round(offset + start, 4))
+
+        offset += total
+
+    return indices
 
 
 def double_bar_index(pulses: List[Pulse], x: float) -> float:

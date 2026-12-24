@@ -88,6 +88,7 @@ class SVGPathKind(Enum):
     MARCATO = 6
     STACCATO = 7
     DOUBLE_BARLINE = 8
+    REPEAT_BAR = 9
 
 
 @dataclass()
@@ -97,6 +98,7 @@ class SVGPath:
     box: Box
     points: List[Point]
     curved: bool
+    direction: Optional[str] = None
 
 
 @dataclass()
@@ -157,6 +159,9 @@ class SectionData:
     contexts: List[SystemContext]
     pulse_positions: list
     note_positions: list
+    column_positions: list
+    shared_positions: list
+    section_lengths: list
     time_changes: dict
     double_barlines: dict
 

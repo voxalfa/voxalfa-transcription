@@ -62,7 +62,7 @@ def flatten_chunks(chunks: List[MergedChunk]):
     return chars
 
 
-def read_note(chars, index: int):
+def read_note(chars, index: int, allow_quarter: bool = False):
     start = index
     text = chars[index][0]
     index += 1
@@ -80,8 +80,9 @@ def read_note(chars, index: int):
     down = 0
 
     while index < len(chars) and chars[index][0] == ",":
-        if index + 1 < len(chars) and chars[index + 1][0] in NOTE_BASES:
-            break
+        if allow_quarter:
+            if index + 1 < len(chars) and chars[index + 1][0] in NOTE_BASES:
+                break
 
         down += 1
         index += 1
@@ -93,6 +94,39 @@ def read_note(chars, index: int):
 
     token = SolfaToken("note", text, chars[start][1], chars[index - 1][2])
     return token, index
+
+
+def quarter_context(chars):
+    allowed = [False] * len(chars)
+    start = 0
+
+    for end in range(len(chars) + 1):
+        if end < len(chars) and chars[end][0] not in ACCENTS:
+            continue
+
+        notes = 0
+        has_half = False
+
+        for index in range(start, end):
+            char = chars[index][0]
+
+            if char in NOTE_BASES:
+                notes += 1
+
+            # ".," is a 3/4 divider, not a half division.
+            if char == "." and (
+                index + 1 == end or chars[index + 1][0] != ","
+            ):
+                has_half = True
+
+        allow = has_half and notes >= 3
+
+        for index in range(start, end):
+            allowed[index] = allow
+
+        start = end + 1
+
+    return allowed
 
 
 def pulse_accent(top: int, position: int) -> str:
@@ -127,6 +161,7 @@ def parse_row(merged: MergedRow, underlines: List[SVGPath]) -> SolfaRow:
     pulses: List[Pulse] = []
     current = None
     index = 0
+    quarter_allowed = quarter_context(chars)
 
     while index < len(chars):
         char, x1, x2 = chars[index]
@@ -143,7 +178,7 @@ def parse_row(merged: MergedRow, underlines: List[SVGPath]) -> SolfaRow:
             if current is None:
                 current = Pulse("", x1, [], x1)
 
-            token, index = read_note(chars, index)
+            token, index = read_note(chars, index, quarter_allowed[index])
 
             if not current.tokens:
                 current.x = token.x1
